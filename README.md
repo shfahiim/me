@@ -69,6 +69,8 @@ Detailed writing guidance lives in [`WRITING_GUIDE.md`](./WRITING_GUIDE.md).
 
 ## Current Notes
 
+- [`zcode-mistral-compatibility-proxy.md`](./notes/tools/zcode-mistral-compatibility-proxy.md) - Local Python proxy (`127.0.0.1:8318`) translating OpenAI-style requests/SSE streams for Mistral in ZCode, plus `modelConfigRules` for GLM-5.3 and DeepSeek reasoning effort levels.
+- [`zcode-codex-local-proxy.md`](./notes/tools/zcode-codex-local-proxy.md) - Running ZCode against a Codex OAuth subscription via a local `127.0.0.1:8317` `cli-proxy-api` systemd user service and `zcode-codex` launcher.
 - [`zcode-termux-install.md`](./notes/tools/zcode-termux-install.md) - Install ZCode CLI on Android ARM64 with Termux, including configuration, credential storage, and login.
 - [`open-alias-for-xdg-open.md`](./notes/tools/open-alias-for-xdg-open.md) - Alias `open` to `xdg-open` in shell config to easily open files, folders, and URLs from the Linux terminal.
 - [`temporary-reverse-proxy-with-caddy-docker.md`](./notes/tools/temporary-reverse-proxy-with-caddy-docker.md) - Zero-install temporary local reverse proxy using Caddy in Docker to route localhost ports to external domains with Host header rewriting.
