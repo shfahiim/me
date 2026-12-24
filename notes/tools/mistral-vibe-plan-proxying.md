@@ -86,6 +86,8 @@ Quick one-shot CLI: `./ask.py -m "hi"` (`-c` continues, `--stream` streams).
 ## Pitfalls
 
 - **Every request spends the plan allowance** under the account's identity. Keep the proxy on loopback; it has no auth of its own, so anything local that can reach the port can spend the quota.
+- **Reasoning effort subsets differ per model** (they are in the catalog's `reasoning_efforts` field): `mistral-vibe-cli-*` accepts only `none`/`high`; GLM and Mistral-5 accept `low`/`high`/`max`; DeepSeek adds `xhigh`. Sending an unsupported effort is HTTP 400 code 3051 — the zcode proxy retries once without the field, but configure client dropdowns to match.
+- **Non-reentrant lock deadlock**: the first zcode proxy froze permanently the moment a request arrived with an expired id_token — `auth_headers()` held a `threading.Lock` and called `refresh()`, which re-acquired the same lock. Every later request queued on it (symptom: client hangs, server sockets pile up in CLOSE-WAIT, no log lines). Use `RLock` when a method that takes the lock can also be called from paths that already hold it.
 - **Reasoning models eat small budgets**: `max_tokens: 8` returns empty content because reasoning consumed it first. Give real budgets.
 - **The attribution shape is reverse-engineered** from CLI 3.2.9. If Mistral tightens validation, re-check the open-source repo (github.com/mistralai/mistral-vibe) and adjust `Attribution.metadata()`.
 - **Token writeback races are tolerated but real**: the proxy and the CLI both rotate refresh tokens; each side re-reads the keyring, so a stale write costs one refresh, not the session.

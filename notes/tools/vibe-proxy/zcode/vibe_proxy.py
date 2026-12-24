@@ -159,7 +159,8 @@ class TokenManager:
 
     def __init__(self, allow_writeback=True):
         self.allow_writeback = allow_writeback
-        self.lock = threading.Lock()
+        # Reentrant: auth_headers() holds it while calling refresh().
+        self.lock = threading.RLock()
         self.bundle = None
         self.last_read = 0.0
         self.failed_refresh_tokens = set()
@@ -456,6 +457,15 @@ class ProxyHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
+    def _is_effort_rejection(self, error_body: bytes) -> bool:
+        """A 400 whose body complains about reasoning_effort (code 3051)."""
+        try:
+            data = json.loads(error_body.decode("utf-8", "replace"))
+        except Exception:
+            return False
+        msg = str(data.get("message") or "")
+        return "reasoning_effort" in msg or str(data.get("code") or "") == "3051"
+
     def _forward(self, method: str) -> None:
         length = int(self.headers.get("Content-Length", "0") or "0")
         raw_body = self.rfile.read(length) if length > 0 else b""
@@ -494,6 +504,30 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 conn = http.client.HTTPSConnection(UPSTREAM_HOST, timeout=300)
                 conn.request(method, self.path, body=raw_body if raw_body else None, headers=headers)
                 resp = conn.getresponse()
+
+            # Error bodies are consumed once here: inspected for the effort
+            # rejection and still relayed to the client afterwards.
+            error_body = None
+            if resp.status >= 400:
+                error_body = resp.read()
+                if (resp.status == 400 and raw_body
+                        and self._is_effort_rejection(error_body)):
+                    # Some models accept only a subset of efforts (e.g.
+                    # none/high); drop the field once and retry with the
+                    # model's default.
+                    log_line("upstream rejected reasoning_effort; retrying without it")
+                    try:
+                        parsed = json.loads(raw_body.decode("utf-8"))
+                        parsed.pop("reasoning_effort", None)
+                        raw_body = json.dumps(parsed).encode("utf-8")
+                        headers["Content-Length"] = str(len(raw_body))
+                        conn.close()
+                        conn = http.client.HTTPSConnection(UPSTREAM_HOST, timeout=300)
+                        conn.request(method, self.path, body=raw_body, headers=headers)
+                        resp = conn.getresponse()
+                        error_body = resp.read() if resp.status >= 400 else None
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        pass
 
             self.send_response(resp.status, resp.reason)
             hop_by_hop = {
@@ -534,7 +568,7 @@ class ProxyHandler(BaseHTTPRequestHandler):
                     except (BrokenPipeError, ConnectionResetError):
                         pass
             else:
-                body = resp.read()
+                body = error_body if error_body is not None else resp.read()
                 if resp.status >= 400:
                     log_line(f"{method} {self.path} -> HTTP {resp.status}: {body.decode('utf-8', errors='replace')[:1000]}")
                 elif "application/json" in (resp.getheader("Content-Type") or "").lower() and body:
