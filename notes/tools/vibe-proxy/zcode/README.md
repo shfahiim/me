@@ -57,9 +57,37 @@ Verified 2026-12-25 against Vibe CLI 3.2.9 / ZCode 4.2.1:
   `mistral-5-flash` ("OK"), streaming `glm-5-latest` ("1 2 3" over 71 SSE
   chunks), mapped trio (`mistral-vibe-cli-*`), all with reasoning
 
-ZCode's provider config (`~/.zcode/v2/provider_config.json`) was extended to
-offer all of these models on the Mistral provider (14 ids, per-model rules,
-provider enabled). Backup of the previous config:
+Fixed same day — four production bugs found by usage:
+
+1. **Deadlock on token expiry.** `auth_headers()` held a non-reentrant
+   `threading.Lock` and called `refresh()`, which re-acquired it — the first
+   request after the id_token expired froze holding the lock and every later
+   request queued forever (ZCode's symptom: requests hang, sockets pile up in
+   CLOSE-WAIT). Fix: `threading.RLock`, plus a regression test that exercises
+   `auth_headers → expired → refresh` with the lock re-acquired.
+2. **`reasoning_effort='max'` rejected (HTTP 400, code 3051).** Effort
+   subsets differ per model: `mistral-vibe-cli-*` accepts only
+   `none`/`high`; GLM and Mistral-5 accept `low`/`high`/`max`; DeepSeek adds
+   `xhigh`. The proxy now retries once without the field on such 400s, and
+   ZCode's `modelConfigRules` for the `mistral-vibe-cli-*` trio were
+   corrected to `["disabled", "high"]` with `"disabled"` mapped to `"none"`.
+
+3. **Empty assistant messages poisoned replays (HTTP 400, code 3240).**
+   Thinking-only turns flatten to `content: ""`, and Mistral rejects any
+   replayed assistant message with neither content nor tool_calls — every
+   turn replaying such a message died (main thread stops; subagents with
+   fresh histories were immune). Fix: the proxy now drops empty assistant
+   messages from replays (logged as `dropped N empty assistant message(s)`),
+   so existing poisoned threads work again without starting over.
+4. **Streaming silences and silent truncation.** `resp.read(4096)` blocked
+   until 4KB accumulated, creating multi-second client-visible gaps on slow
+   reasoning streams (measured 6.7s once), and the read loop swallowed
+   exceptions so truncated streams left no log trace. Fix: `read1()` relays
+   each event as it arrives (measured max gap 0.8s after), interruptions are
+   logged, and streams ending without `[DONE]` are logged as truncated.
+
+ZCode's provider config (`~/.zcode/v2/provider_config.json`) offers 14 models
+with per-model rules. Backup of the pre-model-list config:
 `~/.zcode/v2/provider_config.json.bak-20261225`.
 
 Attribution shape is reverse-engineered from CLI 3.2.9; if Mistral tightens

@@ -318,6 +318,24 @@ EFFORT_MAP = {
 }
 
 
+def _is_empty_assistant(msg) -> bool:
+    """Assistant message with neither usable content nor tool_calls.
+
+    Mistral rejects these on replay with HTTP 400 code 3240 ('Assistant
+    message must have either content or tool_calls, but not none'). They
+    appear when a turn produced only reasoning (flattened to empty content)
+    or was cut off mid-generation, e.g. by a model switch.
+    """
+    content = msg.get("content")
+    if isinstance(content, (str, list)):
+        has_content = bool(content)
+    else:
+        has_content = content is not None
+    tool_calls = msg.get("tool_calls") or msg.get("toolCalls")
+    has_tools = isinstance(tool_calls, list) and len(tool_calls) > 0
+    return not has_content and not has_tools
+
+
 def normalize_mistral_payload(data: dict, attribution: Attribution) -> dict:
     payload = dict(data)
 
@@ -366,6 +384,7 @@ def normalize_mistral_payload(data: dict, attribution: Attribution) -> dict:
     messages = payload.get("messages")
     if isinstance(messages, list):
         fixed_messages = []
+        dropped = 0
         for msg in messages:
             if not isinstance(msg, dict):
                 fixed_messages.append(msg)
@@ -374,7 +393,15 @@ def normalize_mistral_payload(data: dict, attribution: Attribution) -> dict:
             if m.get("role") == "developer":
                 m["role"] = "system"
             m.pop("reasoning_content", None)
+            if m.get("role") == "assistant" and _is_empty_assistant(m):
+                # Repair poisoned replays: drop assistant messages that carry
+                # neither content nor tool_calls instead of letting Mistral
+                # reject the whole request with code 3240.
+                dropped += 1
+                continue
             fixed_messages.append(m)
+        if dropped:
+            log_line(f"dropped {dropped} empty assistant message(s) from replay")
         payload["messages"] = fixed_messages
 
     if "model" in payload:
@@ -543,30 +570,40 @@ class ProxyHandler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Connection", "close")
                 self.end_headers()
+                # Line-buffered relay: read1() returns after at most one
+                # underlying read instead of blocking until 4KB accumulate,
+                # which previously created multi-second client-visible
+                # silences on slow (reasoning) streams.
                 buf = b""
+                saw_done = False
                 while True:
                     try:
-                        chunk = resp.read(4096)
-                    except Exception:
+                        chunk = resp.read1(65536)
+                    except Exception as exc:
+                        log_line(f"stream interrupted upstream: {exc}")
                         break
                     if not chunk:
                         break
                     buf += chunk
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
+                        if b"[DONE]" in line:
+                            saw_done = True
                         out_line = _transform_sse_line(line)
-                        self.wfile.write(out_line + b"\n")
-                    try:
-                        self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
-                        self.close_connection = True
-                        return
+                        try:
+                            self.wfile.write(out_line + b"\n")
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            self.close_connection = True
+                            return
                 if buf:
-                    self.wfile.write(_transform_sse_line(buf))
                     try:
+                        self.wfile.write(_transform_sse_line(buf))
                         self.wfile.flush()
                     except (BrokenPipeError, ConnectionResetError):
                         pass
+                if not saw_done:
+                    log_line("stream ended without [DONE] (truncated upstream)")
             else:
                 body = error_body if error_body is not None else resp.read()
                 if resp.status >= 400:
