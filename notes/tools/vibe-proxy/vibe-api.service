@@ -1,0 +1,12 @@
+[Unit]
+Description=Vibe-plan OpenAI-compatible API proxy (api.mistral.ai via Vibe OIDC)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/home/fahim/.local/share/uv/tools/mistral-vibe/bin/python3 /home/fahim/Desktop/ptest/vibe_proxy.py --port 8787
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

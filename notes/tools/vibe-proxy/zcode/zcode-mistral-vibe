@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+# Launch ZCode against the Vibe-plan Mistral proxy (vibe_proxy.py on 8318).
+# Companion to (and replacement for) zcode-mistral: same port, so ZCode's
+# provider config needs no changes. The old proxy.py service is stopped here
+# because both bind 8318.
+
+config_dir="$HOME/.config/zcode-mistral-proxy"
+proxy="$HOME/.local/opt/zcode-mistral-proxy/vibe_proxy.py"
+service=zcode-mistral-vibe.service
+old_service=zcode-mistral-proxy.service
+port=8318
+
+mkdir -p "$config_dir"
+
+if [[ ! -x "$proxy" ]]; then
+    printf 'The ZCode Vibe proxy installation is missing.\n' >&2
+    exit 1
+fi
+
+zcode=$(command -v zcode) || {
+    printf 'ZCode was not found on PATH.\n' >&2
+    exit 1
+}
+
+proxy_ready() {
+    python3 - <<'PY'
+import socket
+import sys
+
+try:
+    with socket.create_connection(("127.0.0.1", 8318), timeout=1):
+        sys.exit(0)
+except OSError:
+    sys.exit(1)
+PY
+}
+
+if ! proxy_ready; then
+    # The old proxy binds the same port; it must go first.
+    systemctl --user stop "$old_service" 2>/dev/null || true
+    systemctl --user start "$service"
+    for attempt in {1..30}; do
+        if proxy_ready; then
+            break
+        fi
+        sleep 0.2
+    done
+    if ! proxy_ready; then
+        printf 'The Vibe proxy failed to start. Check journalctl --user -u %s\n' "$service" >&2
+        printf 'and %s\n' "$config_dir/proxy-vibe.log" >&2
+        exit 1
+    fi
+fi
+
+# A long-running terminal can still reference an old GNOME XWayland cookie.
+if [[ -n ${DISPLAY-} && ! -r ${XAUTHORITY-} ]]; then
+    desktop_auth=$(systemctl --user show-environment | sed -n 's/^XAUTHORITY=//p')
+    if [[ -r "$desktop_auth" ]]; then
+        export XAUTHORITY="$desktop_auth"
+    fi
+fi
+
+nohup "$zcode" "$@" </dev/null >>"$config_dir/zcode.log" 2>&1 &

@@ -1,5 +1,7 @@
 # ZCode Mistral Compatibility Proxy Workaround (`zcode-mistral`)
 
+> **Superseded (2026-12-25):** this setup forwards an API key and bills as API usage. The current setup authenticates with the Vibe CLI's OIDC keyring credentials and rides the plan's quota pool — see [`mistral-vibe-plan-proxying.md`](./mistral-vibe-plan-proxying.md) and `notes/tools/vibe-proxy/zcode/`. The old proxy service is disabled; files remain for reference and rollback.
+
 ## What it is
 
 A lightweight Python standard-library proxy (`127.0.0.1:8318` → `https://api.mistral.ai`) that translates OpenAI-style requests and responses between ZCode and Mistral's `/v1/chat/completions` API, plus ZCode `modelConfigRules` for exposing proper reasoning effort dropdowns (`low`, `high`, `max`).

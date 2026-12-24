@@ -1,0 +1,12 @@
+[Unit]
+Description=ZCode Mistral Vibe-Plan Proxy (OIDC auth + attribution)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/home/fahim/.local/share/uv/tools/mistral-vibe/bin/python3 /home/fahim/.local/opt/zcode-mistral-proxy/vibe_proxy.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
